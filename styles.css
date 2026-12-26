@@ -165,7 +165,7 @@ textarea {
 
 .brand-subtitle {
   margin: 2px 0 0;
-  font-size: 0.76rem;
+  font-size: 0.71rem;
   color: rgba(255, 255, 255, 0.9);
   white-space: nowrap;
   overflow: hidden;
@@ -189,12 +189,12 @@ textarea {
   align-items: center;
   height: 36px;
   gap: 6px;
-  padding: 0 13px;
+  padding: 0 11px;
   border: none;
   border-radius: 10px;
   background: transparent;
   color: rgba(255, 255, 255, 0.92);
-  font-size: 0.82rem;
+  font-size: 0.8rem;
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
