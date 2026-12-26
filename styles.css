@@ -222,6 +222,10 @@ textarea {
   flex-shrink: 0;
 }
 
+.tab-label-mobile {
+  display: none;
+}
+
 .tab-count-badge {
   display: inline-flex;
   align-items: center;
@@ -541,7 +545,7 @@ textarea {
   animation: radarPulse 2s ease-out infinite;
 }
 
-.status-text {
+.status-copy {
   font-size: 0.75rem;
   font-weight: 600;
   color: #047857;
@@ -809,10 +813,8 @@ textarea {
   display: flex;
   align-items: center;
   gap: 6px;
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  scrollbar-width: none;
-  -webkit-overflow-scrolling: touch;
+  flex-wrap: wrap;
+  overflow-x: visible;
   min-width: 0;
 }
 
@@ -1932,31 +1934,41 @@ textarea {
   }
 
   .main-nav {
-    display: flex;
-    align-items: center;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    scrollbar-width: none;
-    -webkit-overflow-scrolling: touch;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 4px;
     padding: 3px;
     border-radius: 10px;
-  }
-
-  .main-nav::-webkit-scrollbar {
-    display: none;
+    overflow: visible;
   }
 
   .nav-tab {
-    flex-shrink: 0;
-    height: 30px;
-    padding: 0 9px;
-    font-size: 0.74rem;
-    gap: 5px;
+    justify-content: center;
+    height: 32px;
+    padding: 0 3px;
+    font-size: 0.68rem;
+    gap: 3px;
+    min-width: 0;
+  }
+
+  .tab-label-desktop {
+    display: none;
+  }
+
+  .tab-label-mobile {
+    display: inline;
   }
 
   .tab-icon {
-    width: 14px;
-    height: 14px;
+    width: 11px;
+    height: 11px;
+  }
+
+  .tab-count-badge {
+    min-width: 15px;
+    height: 15px;
+    padding: 0 3px;
+    font-size: 0.62rem;
   }
 
   .app-shell[data-active-tab='chat'] .main-content {
@@ -2018,8 +2030,8 @@ textarea {
     height: 7px;
   }
 
-  .status-text {
-    font-size: 0.65rem;
+  .status-copy {
+    font-size: 0.68rem;
   }
 
   .btn-label-desktop {
@@ -2065,6 +2077,13 @@ textarea {
 
   .quick-chips-bar {
     padding: 5px 10px;
+  }
+
+  .chips-scroll {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
   }
 
   .chat-input-area {
@@ -2118,6 +2137,12 @@ textarea {
 
   .search-box {
     min-width: 100%;
+  }
+}
+
+@media (max-width: 480px) {
+  .status-extra {
+    display: none !important;
   }
 }
 

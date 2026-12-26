@@ -132,6 +132,7 @@
   const chatNotice = document.getElementById('chatNotice');
   const resetChatBtn = document.getElementById('resetChatBtn');
   const connectionStatusText = document.getElementById('connectionStatusText');
+  const connectionStatusExtra = document.getElementById('connectionStatusExtra');
 
   const quickPromptButtons = Array.from(document.querySelectorAll('.quick-prompt-btn'));
   const quickChipButtons = Array.from(document.querySelectorAll('.chip-btn'));
@@ -419,7 +420,8 @@
     if (isRequestInFlight) {
       sendBtn.disabled = true;
       sendBtnText.textContent = 'Đang phân tích...';
-      connectionStatusText.textContent = 'Đang đối chiếu 12 kịch bản...';
+      connectionStatusText.textContent = 'Đang phân tích...';
+      if (connectionStatusExtra) connectionStatusExtra.hidden = true;
       return;
     }
 
@@ -427,12 +429,14 @@
       const sec = (cooldownLeftMs / 1000).toFixed(1);
       sendBtn.disabled = true;
       sendBtnText.textContent = `Đợi ${sec}s`;
-      connectionStatusText.textContent = `Chống spam • Chờ ${sec}s`;
+      connectionStatusText.textContent = `Chờ ${sec}s`;
+      if (connectionStatusExtra) connectionStatusExtra.hidden = true;
       return;
     }
 
     sendBtnText.textContent = 'Gửi';
-    connectionStatusText.textContent = 'Đang trực tuyến • Bảo vệ 24/7';
+    connectionStatusText.textContent = 'Đang trực tuyến';
+    if (connectionStatusExtra) connectionStatusExtra.hidden = false;
     sendBtn.disabled = trimmedLen === 0 || len > MAX_CHARS;
   }
 
