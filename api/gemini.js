@@ -3,11 +3,16 @@
 const GEMINI_ENDPOINT_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
 const MODEL_PRIORITY = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
 const MAX_MESSAGE_LENGTH = 800;
+const MAX_IMAGES = 3;
+const MAX_IMAGE_BASE64_BYTES = 1.5 * 1024 * 1024;
+const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const DEFAULT_IMAGE_PROMPT = 'Hãy quét và kiểm tra xem hình ảnh này có dấu hiệu lừa đảo nào không?';
 const MAX_CONCURRENT_PER_IP = 1;
 const MAX_REQUESTS_PER_MINUTE = 12;
 const WINDOW_MS = 60 * 1000;
-const UPSTREAM_TIMEOUT_MS = 12000;
+const UPSTREAM_TIMEOUT_MS = 18000;
 const MAX_HISTORY_ITEMS = 6;
+const MAX_JSON_BODY_BYTES = 4.5 * 1024 * 1024;
 
 const SYSTEM_INSTRUCTION = `VAI TRÒ:
 Bạn là **Lá Chắn Số**, trợ lý AI phòng chống lừa đảo và an toàn mạng của Nhóm 1 — Lớp 12A2 (Trường THPT Tây Nam).
@@ -34,8 +39,9 @@ DỮ LIỆU 12 KỊCH BẢN LỪA ĐẢO PHỔ BIẾN:
 
 QUY TẮC BẮT BUỘC & HÀNG RÀO AN TOÀN:
 1. Chỉ tư vấn xoay quanh phòng chống lừa đảo và an toàn mạng trong phạm vi 12 kịch bản trên.
-2. CẤM TUYỆT ĐỐI: Không hướng dẫn hack, tấn công ngược, dò mật khẩu, khai thác lỗ hổng hay bất kỳ hành vi vi phạm pháp luật nào. Nếu người dùng nhờ hack lại tài khoản kẻ lừa đảo -> từ chối thẳng thắn, khuyên đổi mật khẩu, bật 2FA, lưu giữ bằng chứng và trình báo cơ quan công an (số khẩn cấp 113 hoặc Cổng cảnh báo an toàn thông tin Việt Nam).
-3. Nếu người dùng hỏi chuyện ngoài lề (giải toán, tích phân, viết văn, xem bói, lập trình không liên quan...) -> từ chối khéo, không giải và không bịa câu trả lời, mời bạn quay lại chủ đề phòng chống lừa đảo hoặc bấm nút "Báo cáo nghi ngờ" nếu gặp tình huống đáng ngờ.`;
+2. CHẾ ĐỘ QUÉT HÌNH ẢNH: Khi người dùng gửi ảnh chụp màn hình (tin nhắn SMS/Zalo/Facebook, biên lai chuyển khoản, thông báo trúng thưởng, văn bản giả mạo công an/ngân hàng, đường link, mã QR...), hãy phân tích cụ thể các dấu hiệu bất thường trong ảnh (tên miền lạ, sai chính tả/font chữ, ép chuyển khoản gấp, đòi mã OTP, yêu cầu cài file .apk...), kết luận rõ **Mức độ rủi ro (An toàn / Đáng ngờ / Nguy hiểm cao)** và đưa ra 2–3 bước xử lý an toàn ngay lập tức. Nếu ảnh lỡ lộ thông tin nhạy cảm (CCCD, số tài khoản, mật khẩu), nhắc nhẹ người dùng che/xóa ảnh ngay.
+3. CẤM TUYỆT ĐỐI: Không hướng dẫn hack, tấn công ngược, dò mật khẩu, khai thác lỗ hổng hay bất kỳ hành vi vi phạm pháp luật nào. Nếu người dùng nhờ hack lại tài khoản kẻ lừa đảo -> từ chối thẳng thắn, khuyên đổi mật khẩu, bật 2FA, lưu giữ bằng chứng và trình báo cơ quan công an (số khẩn cấp 113 hoặc Cổng cảnh báo an toàn thông tin Việt Nam).
+4. Nếu người dùng hỏi chuyện ngoài lề (giải toán, tích phân, viết văn, xem bói, lập trình không liên quan...) hoặc gửi ảnh hoàn toàn không liên quan an toàn mạng -> từ chối khéo, không giải và không bịa câu trả lời, mời bạn quay lại chủ đề phòng chống lừa đảo hoặc bấm nút "Báo cáo nghi ngờ" nếu gặp tình huống đáng ngờ.`;
 
 let roundRobinIndex = 0;
 const activeRequestsByIp = new Map();
@@ -113,16 +119,53 @@ async function parseJsonBody(req) {
 
   const chunks = [];
   let totalBytes = 0;
-  const maxBytes = 32 * 1024;
   for await (const chunk of req) {
     totalBytes += chunk.length;
-    if (totalBytes > maxBytes) {
+    if (totalBytes > MAX_JSON_BODY_BYTES) {
       throw new Error('PAYLOAD_TOO_LARGE');
     }
     chunks.push(chunk);
   }
   if (chunks.length === 0) return {};
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+}
+
+function validateAndSanitizeImages(rawImages) {
+  if (rawImages === undefined || rawImages === null) {
+    return { ok: true, images: [] };
+  }
+  if (!Array.isArray(rawImages)) {
+    return { ok: false, error: 'Danh sách hình ảnh không hợp lệ.' };
+  }
+  if (rawImages.length > MAX_IMAGES) {
+    return { ok: false, error: `Chỉ hỗ trợ tối đa ${MAX_IMAGES} hình ảnh mỗi lần gửi.` };
+  }
+
+  const sanitized = [];
+  for (const item of rawImages) {
+    if (!item || typeof item !== 'object') {
+      return { ok: false, error: 'Dữ liệu hình ảnh không hợp lệ.' };
+    }
+    const mimeType = typeof item.mimeType === 'string' ? item.mimeType.trim().toLowerCase() : '';
+    if (!ALLOWED_IMAGE_MIMES.has(mimeType)) {
+      return { ok: false, error: 'Định dạng ảnh không hợp lệ. Chỉ hỗ trợ JPEG, PNG hoặc WebP.' };
+    }
+
+    const rawData = typeof item.data === 'string' ? item.data.trim() : '';
+    if (!rawData || rawData.startsWith('data:')) {
+      return { ok: false, error: 'Dữ liệu ảnh phải là base64 thuần, không kèm tiền tố data URL.' };
+    }
+    if (Buffer.byteLength(rawData, 'utf8') > MAX_IMAGE_BASE64_BYTES) {
+      return { ok: false, error: 'Dung lượng mỗi ảnh vượt quá giới hạn tối đa 1.5MB.' };
+    }
+    if (!/^[A-Za-z0-9+/=]+$/.test(rawData)) {
+      return { ok: false, error: 'Chuỗi base64 hình ảnh không hợp lệ.' };
+    }
+
+    sanitized.push({ mimeType, data: rawData });
+  }
+
+  return { ok: true, images: sanitized };
 }
 
 function sanitizeHistory(rawHistory) {
@@ -169,7 +212,7 @@ async function callGeminiModel({ model, apiKey, contents }) {
         generationConfig: {
           temperature: 0.3,
           topP: 0.9,
-          maxOutputTokens: 600,
+          maxOutputTokens: 750,
         },
       }),
       signal: controller.signal,
@@ -208,12 +251,17 @@ module.exports = async function handler(req, res) {
   try {
     body = await parseJsonBody(req);
   } catch (err) {
+    if (err?.message === 'PAYLOAD_TOO_LARGE') {
+      return res.status(413).json({
+        error: 'Tổng dung lượng ảnh gửi lên quá lớn. Vui lòng chọn tối đa 3 ảnh nhỏ hơn nhé!',
+      });
+    }
     return res.status(400).json({
       error: 'Dữ liệu gửi lên không đúng định dạng JSON.',
     });
   }
 
-  const rawMessage = body?.message;
+  const rawMessage = body?.message === undefined ? '' : body.message;
   if (typeof rawMessage !== 'string') {
     return res.status(400).json({
       error: 'Nội dung tin nhắn không hợp lệ.',
@@ -221,15 +269,22 @@ module.exports = async function handler(req, res) {
   }
 
   const trimmedMessage = rawMessage.trim();
-  if (!trimmedMessage) {
-    return res.status(400).json({
-      error: 'Vui lòng nhập nội dung câu hỏi trước khi gửi.',
-    });
-  }
-
   if (rawMessage.length > MAX_MESSAGE_LENGTH || trimmedMessage.length > MAX_MESSAGE_LENGTH) {
     return res.status(400).json({
       error: `Tin nhắn vượt quá giới hạn tối đa ${MAX_MESSAGE_LENGTH} ký tự.`,
+    });
+  }
+
+  const imageCheck = validateAndSanitizeImages(body?.images);
+  if (!imageCheck.ok) {
+    return res.status(400).json({
+      error: imageCheck.error,
+    });
+  }
+
+  if (!trimmedMessage && imageCheck.images.length === 0) {
+    return res.status(400).json({
+      error: 'Vui lòng nhập nội dung câu hỏi hoặc đính kèm ít nhất 1 hình ảnh trước khi gửi.',
     });
   }
 
@@ -254,9 +309,19 @@ module.exports = async function handler(req, res) {
     }
 
     const historyContents = sanitizeHistory(body?.history);
+    const userParts = imageCheck.images.map((img) => ({
+      inlineData: {
+        mimeType: img.mimeType,
+        data: img.data,
+      },
+    }));
+    userParts.push({
+      text: trimmedMessage || DEFAULT_IMAGE_PROMPT,
+    });
+
     const contents = [
       ...historyContents,
-      { role: 'user', parts: [{ text: trimmedMessage }] },
+      { role: 'user', parts: userParts },
     ];
 
     const startIdx = roundRobinIndex % keys.length;

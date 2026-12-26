@@ -2,8 +2,12 @@
 
 (() => {
   const MAX_CHARS = 800;
+  const MAX_IMAGES = 3;
+  const MAX_IMAGE_EDGE = 1280;
+  const JPEG_QUALITY = 0.78;
   const COOLDOWN_MS = 2500;
   const REPORTS_STORAGE_KEY = 'la_chan_so_reports_v1';
+  const IMPLICIT_IMAGE_PROMPT = 'Hãy quét và kiểm tra xem hình ảnh này có dấu hiệu lừa đảo nào không?';
 
   const SCAM_SCENARIOS = [
     {
@@ -108,8 +112,9 @@
   let isRequestInFlight = false;
   let cooldownUntil = 0;
   let cooldownTimerId = null;
-  let lastSuccessfulQuestion = '';
+  let lastSuccessfulSignature = '';
   let chatHistory = [];
+  let pendingImages = [];
   let activeHandbookLevel = 'all';
   let activeTab = 'chat';
 
@@ -124,8 +129,14 @@
   };
 
   const chatMessages = document.getElementById('chatMessages');
+  const chatCard = document.querySelector('.chat-card');
   const chatForm = document.getElementById('chatForm');
   const chatInput = document.getElementById('chatInput');
+  const attachImageBtn = document.getElementById('attachImageBtn');
+  const imageFileInput = document.getElementById('imageFileInput');
+  const imagePreviewBar = document.getElementById('imagePreviewBar');
+  const imagePreviewList = document.getElementById('imagePreviewList');
+  const imagePreviewCount = document.getElementById('imagePreviewCount');
   const charCounter = document.getElementById('charCounter');
   const sendBtn = document.getElementById('sendBtn');
   const sendBtnText = document.getElementById('sendBtnText');
@@ -300,7 +311,7 @@
   });
 
   // Chat Messages Rendering
-  function appendMessage({ role, text, model, isError = false }) {
+  function appendMessage({ role, text, images = [], model, isError = false }) {
     const row = document.createElement('div');
     row.className = `msg-row ${role === 'user' ? 'is-user' : 'is-ai'}${isError ? ' is-error' : ''}`;
 
@@ -317,11 +328,26 @@
     const content = document.createElement('div');
     content.className = 'msg-content';
 
+    if (Array.isArray(images) && images.length > 0) {
+      const grid = document.createElement('div');
+      grid.className = 'msg-images-grid';
+      grid.setAttribute('data-count', String(Math.min(images.length, MAX_IMAGES)));
+      images.forEach((img, idx) => {
+        const imgEl = document.createElement('img');
+        imgEl.className = 'msg-image-thumb';
+        imgEl.src = img.dataUrl;
+        imgEl.alt = `Ảnh đính kèm ${idx + 1}`;
+        grid.appendChild(imgEl);
+      });
+      content.appendChild(grid);
+    }
+
     if (role === 'user') {
-      // Strictly plain text node for user messages
-      const p = document.createElement('p');
-      p.textContent = text;
-      content.appendChild(p);
+      if (text) {
+        const p = document.createElement('p');
+        p.textContent = text;
+        content.appendChild(p);
+      }
     } else {
       content.appendChild(renderSafeMarkdownToFragment(text));
     }
@@ -348,7 +374,7 @@
     chatMessages.scrollTop = chatMessages.scrollHeight;
   }
 
-  function showScanningIndicator() {
+  function showScanningIndicator(hasImages = false) {
     removeScanningIndicator();
     const row = document.createElement('div');
     row.className = 'msg-row is-ai';
@@ -369,7 +395,9 @@
 
     const p = document.createElement('p');
     p.className = 'scanning-text';
-    p.textContent = 'Lá Chắn Số đang đối chiếu dữ liệu lừa đảo...';
+    p.textContent = hasImages
+      ? 'Lá Chắn Số đang quét nội dung hình ảnh...'
+      : 'Lá Chắn Số đang đối chiếu dữ liệu lừa đảo...';
 
     box.appendChild(track);
     box.appendChild(p);
@@ -390,9 +418,147 @@
       role: 'model',
       text:
         'Chào bạn! Mình là **Lá Chắn Số** — trợ lý AI phòng chống lừa đảo và an toàn mạng của Nhóm 1 (Lớp 12A2).\n' +
-        '- Bạn có thể mô tả tin nhắn, cuộc gọi, link lạ hoặc tình huống đáng ngờ (tối đa 800 ký tự).\n' +
-        '- Hoặc chọn nhanh một tình huống gợi ý để mình kiểm tra dấu hiệu lừa đảo và hướng dẫn cách xử lý an toàn ngay nhé!',
+        '- Bạn có thể mô tả tin nhắn, link lạ hoặc **gửi/dán ảnh chụp màn hình (tối đa 3 ảnh)** để mình kiểm tra dấu hiệu lừa đảo.\n' +
+        '- Hoặc chọn nhanh một tình huống gợi ý để mình hướng dẫn cách xử lý an toàn ngay nhé!',
     });
+  }
+
+  // Client Image Compression & Preview Management
+  function readFileAsDataUrl(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('READ_FAILED'));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function loadImageElement(src) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error('IMAGE_DECODE_FAILED'));
+      img.src = src;
+    });
+  }
+
+  async function compressImageToJpeg(file) {
+    const rawDataUrl = await readFileAsDataUrl(file);
+    const img = await loadImageElement(rawDataUrl);
+
+    const srcW = img.naturalWidth || img.width;
+    const srcH = img.naturalHeight || img.height;
+    if (!srcW || !srcH) {
+      throw new Error('INVALID_DIMENSIONS');
+    }
+
+    const scale = Math.min(1, MAX_IMAGE_EDGE / Math.max(srcW, srcH));
+    const targetW = Math.max(1, Math.round(srcW * scale));
+    const targetH = Math.max(1, Math.round(srcH * scale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = targetW;
+    canvas.height = targetH;
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('CANVAS_UNAVAILABLE');
+    }
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, targetW, targetH);
+    ctx.drawImage(img, 0, 0, targetW, targetH);
+
+    let dataUrl = canvas.toDataURL('image/jpeg', JPEG_QUALITY);
+    let base64Data = dataUrl.split(',')[1] || '';
+
+    // Safety fallback if image is unusually noisy so base64 always stays safely below 1.5MB
+    if (base64Data.length > 1.35 * 1024 * 1024) {
+      dataUrl = canvas.toDataURL('image/jpeg', 0.62);
+      base64Data = dataUrl.split(',')[1] || '';
+    }
+
+    return {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      dataUrl,
+      mimeType: 'image/jpeg',
+      base64Data,
+      signature: `${base64Data.length}:${base64Data.slice(0, 32)}:${base64Data.slice(-24)}`,
+    };
+  }
+
+  function renderImagePreviewBar() {
+    imagePreviewList.innerHTML = '';
+    imagePreviewCount.textContent = `${pendingImages.length}/${MAX_IMAGES}`;
+    imagePreviewBar.hidden = pendingImages.length === 0;
+
+    const locked = isRequestInFlight || isCooldownActive();
+    pendingImages.forEach((item, index) => {
+      const wrap = document.createElement('div');
+      wrap.className = 'preview-thumb-item';
+
+      const img = document.createElement('img');
+      img.className = 'preview-thumb-img';
+      img.src = item.dataUrl;
+      img.alt = `Ảnh chờ gửi ${index + 1}`;
+
+      const removeBtn = document.createElement('button');
+      removeBtn.type = 'button';
+      removeBtn.className = 'preview-remove-btn';
+      removeBtn.textContent = '×';
+      removeBtn.title = 'Xóa ảnh này';
+      removeBtn.setAttribute('aria-label', `Xóa ảnh ${index + 1}`);
+      removeBtn.disabled = locked;
+      removeBtn.addEventListener('click', () => {
+        if (isRequestInFlight || isCooldownActive()) return;
+        pendingImages = pendingImages.filter((entry) => entry.id !== item.id);
+        renderImagePreviewBar();
+        syncInputControlsState();
+      });
+
+      wrap.appendChild(img);
+      wrap.appendChild(removeBtn);
+      imagePreviewList.appendChild(wrap);
+    });
+  }
+
+  async function addImageFiles(fileList) {
+    if (isRequestInFlight || isCooldownActive()) {
+      showChatNotice('Vui lòng đợi AI trả lời xong và hết thời gian chờ trước khi thêm ảnh mới.');
+      return;
+    }
+
+    const candidates = Array.from(fileList || []);
+    const validFiles = candidates.filter((file) => {
+      if (!file || typeof file.type !== 'string') return false;
+      return file.type.startsWith('image/');
+    });
+
+    if (validFiles.length === 0) {
+      showToast('Vui lòng chỉ chọn tệp hình ảnh (JPG, PNG, WebP).');
+      return;
+    }
+
+    const remainingSlots = MAX_IMAGES - pendingImages.length;
+    if (remainingSlots <= 0 || validFiles.length > remainingSlots) {
+      showToast('Chỉ gửi tối đa 3 ảnh mỗi lần để AI quét nhanh nhất nhé!');
+    }
+
+    if (remainingSlots <= 0) return;
+
+    const toProcess = validFiles.slice(0, remainingSlots);
+    for (const file of toProcess) {
+      try {
+        const compressed = await compressImageToJpeg(file);
+        if (pendingImages.length < MAX_IMAGES) {
+          pendingImages.push(compressed);
+        }
+      } catch (_err) {
+        showToast('Không thể đọc một tệp ảnh, bạn thử ảnh khác nhé.');
+      }
+    }
+
+    renderImagePreviewBar();
+    syncInputControlsState();
   }
 
   // Controls Lock & Anti-Spam Cooldown Sync
@@ -416,6 +582,11 @@
     quickChipButtons.forEach((btn) => {
       btn.disabled = locked;
     });
+    attachImageBtn.disabled = locked;
+    imageFileInput.disabled = locked;
+    Array.from(imagePreviewList.querySelectorAll('.preview-remove-btn')).forEach((btn) => {
+      btn.disabled = locked;
+    });
 
     if (isRequestInFlight) {
       sendBtn.disabled = true;
@@ -437,7 +608,8 @@
     sendBtnText.textContent = 'Gửi';
     connectionStatusText.textContent = 'Đang trực tuyến';
     if (connectionStatusExtra) connectionStatusExtra.hidden = false;
-    sendBtn.disabled = trimmedLen === 0 || len > MAX_CHARS;
+    const hasContent = trimmedLen > 0 || pendingImages.length > 0;
+    sendBtn.disabled = !hasContent || len > MAX_CHARS;
   }
 
   function startCooldown() {
@@ -460,14 +632,16 @@
     }, 100);
   }
 
-  async function submitQuestion(rawQuestion) {
+  async function submitQuestion(rawQuestion, { usePendingImages = false } = {}) {
     const trimmed = String(rawQuestion || '').trim();
-    if (!trimmed) {
-      showChatNotice('Vui lòng nhập nội dung câu hỏi trước khi gửi.');
+    const attachedImages = usePendingImages ? [...pendingImages] : [];
+
+    if (!trimmed && attachedImages.length === 0) {
+      showChatNotice('Vui lòng nhập nội dung câu hỏi hoặc đính kèm ảnh trước khi gửi.');
       return;
     }
 
-    if (rawQuestion.length > MAX_CHARS || trimmed.length > MAX_CHARS) {
+    if (String(rawQuestion || '').length > MAX_CHARS || trimmed.length > MAX_CHARS) {
       showChatNotice(`Tin nhắn không được vượt quá ${MAX_CHARS} ký tự.`);
       return;
     }
@@ -483,27 +657,40 @@
       return;
     }
 
-    if (lastSuccessfulQuestion && trimmed.toLowerCase() === lastSuccessfulQuestion.toLowerCase()) {
-      showChatNotice('Bạn vừa hỏi nội dung y hệt ngay trước đó. Hãy xem lại phản hồi phía trên hoặc đặt câu hỏi mới nhé!');
+    const requestSignature = `${trimmed.toLowerCase()}::${attachedImages.map((img) => img.signature).join('|')}`;
+    if (lastSuccessfulSignature && requestSignature === lastSuccessfulSignature) {
+      showChatNotice('Bạn vừa gửi nội dung y hệt ngay trước đó. Hãy xem lại phản hồi phía trên hoặc thử nội dung mới nhé!');
       return;
     }
 
     hideChatNotice();
     chatInput.value = '';
+    if (usePendingImages) {
+      pendingImages = [];
+      renderImagePreviewBar();
+    }
     isRequestInFlight = true;
     syncInputControlsState();
 
-    appendMessage({ role: 'user', text: trimmed });
-    showScanningIndicator();
+    appendMessage({ role: 'user', text: trimmed, images: attachedImages });
+    showScanningIndicator(attachedImages.length > 0);
 
     try {
+      const payload = {
+        message: trimmed,
+        history: chatHistory.slice(-6),
+      };
+      if (attachedImages.length > 0) {
+        payload.images = attachedImages.map((img) => ({
+          mimeType: img.mimeType,
+          data: img.base64Data,
+        }));
+      }
+
       const response = await fetch('/api/gemini', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          message: trimmed,
-          history: chatHistory.slice(-6),
-        }),
+        body: JSON.stringify(payload),
       });
 
       const data = await response.json().catch(() => ({}));
@@ -531,8 +718,9 @@
         return;
       }
 
-      lastSuccessfulQuestion = trimmed;
-      chatHistory.push({ role: 'user', text: trimmed });
+      lastSuccessfulSignature = requestSignature;
+      const historyUserText = trimmed || `[Đã gửi ${attachedImages.length} ảnh] ${IMPLICIT_IMAGE_PROMPT}`;
+      chatHistory.push({ role: 'user', text: historyUserText.slice(0, MAX_CHARS) });
       chatHistory.push({ role: 'model', text: reply });
       if (chatHistory.length > 12) {
         chatHistory = chatHistory.slice(-12);
@@ -567,9 +755,47 @@
     }
   });
 
+  attachImageBtn.addEventListener('click', () => {
+    if (isRequestInFlight || isCooldownActive()) return;
+    imageFileInput.click();
+  });
+
+  imageFileInput.addEventListener('change', async (e) => {
+    const files = e.target.files;
+    if (files && files.length > 0) {
+      await addImageFiles(files);
+    }
+    e.target.value = '';
+  });
+
+  function handleClipboardPaste(e) {
+    if (activeTab !== 'chat' || !reportModal.hidden) return;
+    const items = Array.from(e.clipboardData?.items || []);
+    const imageFiles = items
+      .filter((item) => item.kind === 'file' && item.type.startsWith('image/'))
+      .map((item) => item.getAsFile())
+      .filter(Boolean);
+
+    if (imageFiles.length === 0) return;
+
+    const hasPlainText = items.some((item) => item.kind === 'string' && item.type === 'text/plain');
+    if (!hasPlainText || isRequestInFlight || isCooldownActive()) {
+      e.preventDefault();
+    }
+    addImageFiles(imageFiles);
+  }
+
+  if (chatCard) {
+    chatCard.addEventListener('paste', handleClipboardPaste);
+  }
+  document.addEventListener('paste', (e) => {
+    if (chatCard && chatCard.contains(e.target)) return;
+    handleClipboardPaste(e);
+  });
+
   chatForm.addEventListener('submit', (e) => {
     e.preventDefault();
-    submitQuestion(chatInput.value);
+    submitQuestion(chatInput.value, { usePendingImages: true });
   });
 
   function bindPromptTrigger(button) {
@@ -590,9 +816,12 @@
   resetChatBtn.addEventListener('click', () => {
     if (isRequestInFlight) return;
     chatHistory = [];
-    lastSuccessfulQuestion = '';
+    lastSuccessfulSignature = '';
+    pendingImages = [];
+    renderImagePreviewBar();
     hideChatNotice();
     renderWelcomeMessage();
+    syncInputControlsState();
     showToast('Đã làm mới cuộc trò chuyện.');
   });
 

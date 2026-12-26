@@ -430,7 +430,38 @@
               </div>
             </div>
 
+            <div class="image-preview-bar" id="imagePreviewBar" hidden>
+              <div class="image-preview-list" id="imagePreviewList"></div>
+              <span class="image-preview-count" id="imagePreviewCount">0/3</span>
+            </div>
+
             <form class="chat-input-area" id="chatForm" novalidate>
+              <input
+                type="file"
+                id="imageFileInput"
+                accept="image/jpeg,image/png,image/webp"
+                multiple
+                hidden
+              />
+              <button
+                type="button"
+                class="btn-attach-img"
+                id="attachImageBtn"
+                title="Đính kèm tối đa 3 ảnh (hoặc Ctrl+V để dán ảnh)"
+                aria-label="Tải lên hình ảnh (tối đa 3 ảnh)"
+              >
+                <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                  <rect x="2.5" y="3.5" width="15" height="13" rx="2.5" stroke="currentColor" stroke-width="1.7" />
+                  <circle cx="7" cy="8" r="1.4" fill="currentColor" />
+                  <path
+                    d="M3.5 14L7.8 9.8L11.2 13L13.6 10.8L16.8 14"
+                    stroke="currentColor"
+                    stroke-width="1.7"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+              </button>
               <div class="input-field-wrap">
                 <input
                   type="text"
@@ -438,7 +469,7 @@
                   class="chat-input"
                   maxlength="800"
                   autocomplete="off"
-                  placeholder="Nhập tin nhắn, link hoặc tình huống nghi ngờ (tối đa 800 ký tự)..."
+                  placeholder="Nhập câu hỏi hoặc dán ảnh (Ctrl+V, tối đa 3 ảnh)..."
                   aria-label="Nhập câu hỏi cho Lá Chắn Số"
                 />
                 <span class="char-counter" id="charCounter" aria-live="polite">0/800</span>
@@ -503,7 +534,7 @@
                 <div class="pipeline-step-badge">1. INPUT</div>
                 <h4>Tiếp nhận &amp; Kiểm soát Spam</h4>
                 <p>
-                  Người dùng gửi tình huống nghi ngờ (tối đa <strong>800 ký tự</strong>) hoặc chọn 1 trong 6 gợi ý nhanh. Client khóa gửi trùng lặp, khóa khi đang xử lý và áp dụng cooldown <strong>2,5 giây</strong>.
+                  Hỗ trợ nhập <strong>văn bản (tối đa 800 ký tự) &amp; tối đa 3 hình ảnh</strong> (tự nén Canvas phía Client), hoặc chọn 6 gợi ý nhanh. Client khóa gửi trùng lặp, khóa khi đang xử lý và áp dụng cooldown <strong>2,5 giây</strong>.
                 </p>
                 <div class="pipeline-meta">POST /api/gemini • Validation HTTP 400/405</div>
               </div>
